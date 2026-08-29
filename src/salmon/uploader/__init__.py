@@ -370,7 +370,11 @@ async def upload(
         if group_id is None:
             searchstrs = generate_dupe_check_searchstrs(rls_data["artists"], rls_data["title"], rls_data["catno"])
             if len(searchstrs) > 0:
-                group_id = await check_existing_group(gazelle_site, searchstrs)
+                group_id = await check_existing_group(
+                    gazelle_site,
+                    searchstrs,
+                    pending=(source, rls_data["format"], rls_data["encoding"]),
+                )
 
         spectral_ids = None
         lossy_master: bool = False

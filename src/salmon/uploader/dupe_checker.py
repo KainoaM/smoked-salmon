@@ -167,6 +167,7 @@ async def check_existing_group(
     gazelle_site: "BaseGazelleApi",
     searchstrs: list[str],
     offer_deletion: bool = True,
+    pending: tuple[str, str, str] | None = None,
 ) -> int | None:
     """Check for existing group and prompt user for selection.
 
@@ -174,6 +175,8 @@ async def check_existing_group(
         gazelle_site: The tracker API instance.
         searchstrs: Search strings for dupe checking.
         offer_deletion: Whether to offer folder deletion option.
+        pending: Optional (media, format, encoding) of the upload being
+            prepared, used to warn about occupied slots before confirming.
 
     Returns:
         Group ID or None for new group.
@@ -188,7 +191,7 @@ async def check_existing_group(
         print_search_results(gazelle_site, results, " / ".join(searchstrs))
         group_id = await _prompt_for_group_id(gazelle_site, results, offer_deletion)
     if group_id:
-        confirmation = await _confirm_group_id(gazelle_site, group_id, results)
+        confirmation = await _confirm_group_id(gazelle_site, group_id, results, pending=pending)
         if confirmation is True:
             return group_id
         return None
@@ -348,7 +351,8 @@ async def print_torrents(
     group_id: int,
     rset: dict | None = None,
     highlight_torrent_id: int | None = None,
-) -> None:
+    pending: tuple[str, str, str] | None = None,
+) -> list[int]:
     """Print torrents in a torrent group.
 
     Args:
@@ -356,6 +360,11 @@ async def print_torrents(
         group_id: The group ID.
         rset: Optional pre-fetched group data.
         highlight_torrent_id: Torrent ID to highlight.
+        pending: Optional (media, format, encoding) of the upload being
+            prepared; matching torrents are marked as occupied slots.
+
+    Returns:
+        Torrent IDs in the group that match ``pending``.
     """
     # If rset is not provided, fetch it from the API
     if rset is None:
@@ -385,8 +394,13 @@ async def print_torrents(
     group_label = (group_info.get("recordLabel") or "").strip()
     group_catno = (group_info.get("catalogueNumber") or "").strip()
 
+    colliding: list[int] = []
     for t in rset["torrents"]:
         color = "yellow" if highlight_torrent_id and t.get("id") == highlight_torrent_id else None
+        collides = pending is not None and (t.get("media"), t.get("format"), t.get("encoding")) == pending
+        if collides:
+            color = "red"
+            colliding.append(t.get("id"))
 
         # Robust across RED/OPS: don't assume `remastered` exists
         is_remaster = bool(t.get("remastered")) or any(
@@ -421,12 +435,19 @@ async def print_torrents(
             prefix += " / "
 
         click.secho(
-            f"> {prefix}{t['media']} / {t['format']} / {t['encoding']}",
+            f"> {prefix}{t['media']} / {t['format']} / {t['encoding']}"
+            + ("   <- same media/format/encoding as this upload" if collides else ""),
             fg=color,
         )
+    return colliding
 
 
-async def _confirm_group_id(gazelle_site: "BaseGazelleApi", group_id: int, results: list[dict]) -> bool:
+async def _confirm_group_id(
+    gazelle_site: "BaseGazelleApi",
+    group_id: int,
+    results: list[dict],
+    pending: tuple[str, str, str] | None = None,
+) -> bool:
     """Confirm upload to a torrent group.
 
     Args:
@@ -443,7 +464,18 @@ async def _confirm_group_id(gazelle_site: "BaseGazelleApi", group_id: int, resul
             rset = r
             break
 
-    await print_torrents(gazelle_site, group_id, rset)
+    colliding = await print_torrents(gazelle_site, group_id, rset, pending=pending)
+    default = "Y"
+    if colliding:
+        click.secho(
+            f"\nWARNING: this group already has {' / '.join(pending)} "
+            f"(torrent id{'s' if len(colliding) > 1 else ''} "
+            f"{', '.join(str(i) for i in colliding)}). "
+            "Uploading it again is likely a duplicate.",
+            fg="red",
+            bold=True,
+        )
+        default = "a"
     while True:
         resp = (
             await click.prompt(
@@ -452,7 +484,7 @@ async def _confirm_group_id(gazelle_site: "BaseGazelleApi", group_id: int, resul
                     "[n]ew group, [a]bort, [d]elete music folder",
                     fg="magenta",
                 ),
-                default="Y",
+                default=default,
             )
         )[0].lower()
         if resp == "a":

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from copy import copy
 from itertools import islice
 from typing import Any
@@ -105,8 +106,13 @@ async def _select_choice(
     if "urls" not in rls_data:
         rls_data["urls"] = []
 
+    auto_url = os.environ.pop("SALMON_AUTO_META_URL", None)
     while True:
-        if choices:
+        if auto_url:
+            # one-shot: a revisit of the metadata step prompts normally
+            res, auto_url = "*" + auto_url, None
+            click.secho(f"Using metadata source from the rip: {res[1:]}", fg="yellow")
+        elif choices:
             res = await click.prompt(
                 click.style(
                     "\nWhich metadata results would you like to use? Other "

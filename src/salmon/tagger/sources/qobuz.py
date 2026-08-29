@@ -245,15 +245,22 @@ class Scraper(QobuzBase, MetadataMixin):
         # Get main artist from release
         main_artist = safe_get(soup, ["artist", "name"])
 
-        # Get any featured artists at the release level
+        # Get co-main and featured artists at the release level. A joint
+        # release lists every primary with a "main-artist" role, but only the
+        # first of them appears in soup["artist"].
+        main_artists = [main_artist] if main_artist else []
         featured_artists = []
         artist_list = soup.get("artists", [])
         if isinstance(artist_list, list):
             for artist_data in artist_list:
                 artist_name = artist_data.get("name")
                 roles = artist_data.get("roles", [])
+                if not artist_name or artist_name in main_artists:
+                    continue
+                if any("main" in role.lower() for role in roles):
+                    main_artists.append(artist_name)
                 # Check for any variation of featured artist role
-                if artist_name and artist_name != main_artist and any("feat" in role.lower() for role in roles):
+                elif any("feat" in role.lower() for role in roles):
                     featured_artists.append(artist_name)
 
         track_items = safe_get(soup, ["tracks", "items"], [])
@@ -265,7 +272,7 @@ class Scraper(QobuzBase, MetadataMixin):
             track_number = str(track.get("track_number", 1))
 
             # Collect artists with their roles
-            artists = self._collect_track_artists(track, main_artist, featured_artists)
+            artists = self._collect_track_artists(track, main_artists, featured_artists)
 
             # Parse track title with version
             title = track.get("title", "")
@@ -395,20 +402,20 @@ class Scraper(QobuzBase, MetadataMixin):
     # Helper Methods
     # --------------------------------------------------------------------------
 
-    def _collect_track_artists(self, track, main_artist, featured_artists):
+    def _collect_track_artists(self, track, main_artists, featured_artists):
         """
         Helper method to collect artists with their roles for a track.
 
         This method applies several strategies to identify and categorize artists:
-        1. Uses the track's performer as main artist when available
-        2. Falls back to the release's main artist if no track performer
+        1. Adds the release's main artists
+        2. Adds the track's performer as guest when not already a main artist
         3. Parses the performers string for additional artists and their roles
         4. Adds any release-level featured artists not already present
         5. Extracts featured artists from the track title using RE_FEAT
 
         Args:
             track (dict): Track data from Qobuz API
-            main_artist (str): Main artist name from the release
+            main_artists (list): Main artist names from the release
             featured_artists (list): Featured artists identified at release level
 
         Returns:
@@ -418,13 +425,14 @@ class Scraper(QobuzBase, MetadataMixin):
         seen_artists = set()
         # Track artists we've already processed
 
-        # 1. Add release's main artist if available
-        artists.append((main_artist, "main"))
-        seen_artists.add(main_artist)
+        # 1. Add the release's main artists
+        for main in main_artists:
+            artists.append((main, "main"))
+            seen_artists.add(main)
 
-        # 2. Add track's performer as guest artist if different from main artist
+        # 2. Add track's performer as guest artist if not already a main artist
         performer = safe_get(track, ["performer", "name"])
-        if performer and performer != main_artist:
+        if performer and performer not in seen_artists:
             artists.append((performer, "guest"))
             seen_artists.add(performer)
 

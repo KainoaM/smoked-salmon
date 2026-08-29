@@ -12,7 +12,10 @@ def make_searchstrs(artists, album, normalize=False) -> list[str]:
     Args:
         artists: List of (artist_name, importance) tuples.
         album: Album name.
-        normalize: Whether to normalize accents.
+        normalize: Whether to add accent-folded variants of the search
+            strings. The accented originals are kept alongside them, because
+            some search indexes (e.g. RED requests) are accent-sensitive and
+            a folded query alone cannot match an accented title.
 
     Returns:
         List of search strings.
@@ -29,16 +32,14 @@ def make_searchstrs(artists, album, normalize=False) -> list[str]:
         search = re_strip(main_artists[0], album, filter_nonscrape=False)
     else:
         # 2 or 3 main artists
-        search_list = [re_strip(art, album, filter_nonscrape=False) for art in main_artists]
-        if normalize:
-            result = normalize_accents(*search_list)
-            return result if isinstance(result, list) else [result]
-        return search_list
+        search = [re_strip(art, album, filter_nonscrape=False) for art in main_artists]
 
-    if normalize:
-        result = normalize_accents(search)
-        return [result] if isinstance(result, str) else result
-    return [search] if isinstance(search, str) else search
+    searches = [search] if isinstance(search, str) else search
+    if not normalize:
+        return searches
+    folded = normalize_accents(*searches)
+    folded = [folded] if isinstance(folded, str) else folded
+    return list(dict.fromkeys(folded + searches))
 
 
 def normalize_accents(*strs: str) -> str | list[str]:

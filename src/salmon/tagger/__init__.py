@@ -167,7 +167,16 @@ def metadata_validator_base(metadata):
         raise InvalidMetadataError("You must have at least one main artist.")
     for track in chain.from_iterable([d.values() for d in metadata["tracks"].values()]):
         if "main" not in set(i for _, i in track["artists"]):
-            raise InvalidMetadataError("You must have at least one main artist per track.")
+            # Some sources deliver composer/guest-only credits on certain
+            # tracks; inherit the release main artists instead of failing.
+            # Release-level mains were validated above.
+            mains = [(a, "main") for a, i in metadata["artists"] if i == "main"]
+            track["artists"] = mains + track["artists"]
+            names = ", ".join(a for a, _ in mains)
+            click.secho(
+                f"Track {track.get('track#', '?')} had no main artist; inherited: {names}",
+                fg="yellow",
+            )
     if not all(i in ARTIST_IMPORTANCES for i in artist_importances):
         raise InvalidMetadataError(
             "Invalid artist importance detected: {}.".format(
